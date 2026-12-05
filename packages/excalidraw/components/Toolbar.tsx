@@ -26,6 +26,7 @@ import {
   MagicIcon,
   mermaidLogoIcon,
   DotsIcon,
+  VSCodeIcon,
 } from "./icons";
 import {
   ArrowToolButton,
@@ -185,6 +186,15 @@ const ExtraToolsDropdown = ({
         >
           {t("toolBar.embeddable")}
         </DropdownMenu.Item>
+        {app.props.onVSCodeClick && (
+          <DropdownMenu.Item
+            onSelect={() => app.props.onVSCodeClick?.()}
+            icon={VSCodeIcon}
+            data-testid="toolbar-vscode"
+          >
+            VS Code
+          </DropdownMenu.Item>
+        )}
         <DropdownMenu.Item
           onSelect={() => app.setActiveTool({ type: "autoshape" })}
           icon={drawShapeToolIcon}

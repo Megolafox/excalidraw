@@ -52,7 +52,7 @@ import {
   restoreAppState,
   restoreElements,
 } from "@excalidraw/excalidraw/data/restore";
-import { newElementWith } from "@excalidraw/element";
+import { newEmbeddableElement, newElementWith } from "@excalidraw/element";
 import { isInitializedImageElement } from "@excalidraw/element";
 import clsx from "clsx";
 import {
@@ -107,6 +107,11 @@ import {
   exportToExcalidrawPlus,
 } from "./components/ExportToExcalidrawPlus";
 import { TopErrorBoundary } from "./components/TopErrorBoundary";
+import { VSCodeEmbed } from "./components/vscode/VSCodeEmbed";
+import {
+  VSCODE_ELEMENT_SIZE,
+  VSCODE_MARKER_URL,
+} from "./components/vscode/constants";
 
 import {
   exportToBackend,
@@ -375,6 +380,38 @@ const initializeScene = async (opts: {
 
 const ExcalidrawWrapper = () => {
   const excalidrawAPI = useExcalidrawAPI();
+
+  const onVSCodeClick = useCallback(() => {
+    if (!excalidrawAPI) {
+      return;
+    }
+    const appState = excalidrawAPI.getAppState();
+    const zoom = appState.zoom.value;
+    const sceneX =
+      appState.scrollX +
+      appState.width / 2 / zoom -
+      VSCODE_ELEMENT_SIZE.width / 2;
+    const sceneY =
+      appState.scrollY +
+      appState.height / 2 / zoom -
+      VSCODE_ELEMENT_SIZE.height / 2;
+    const element = newEmbeddableElement({
+      type: "embeddable",
+      x: sceneX,
+      y: sceneY,
+      width: VSCODE_ELEMENT_SIZE.width,
+      height: VSCODE_ELEMENT_SIZE.height,
+      strokeColor: "transparent",
+      backgroundColor: "transparent",
+      link: VSCODE_MARKER_URL,
+    });
+    excalidrawAPI.updateScene({
+      elements: [...excalidrawAPI.getSceneElements(), element],
+      appState: {
+        selectedElementIds: { [element.id]: true },
+      },
+    });
+  }, [excalidrawAPI]);
 
   const [errorMessage, setErrorMessage] = useState("");
   const isCollabDisabled = isRunningInIframe();
@@ -1018,6 +1055,13 @@ const ExcalidrawWrapper = () => {
               animation: true,
             });
           }
+        }}
+        onVSCodeClick={onVSCodeClick}
+        renderEmbeddable={(element) => {
+          if (element.link === VSCODE_MARKER_URL) {
+            return <VSCodeEmbed />;
+          }
+          return null;
         }}
       >
         {collabAPI && isCollabAvailable && (

@@ -3,6 +3,15 @@
 - For new DOM/browser API usage, use `app.ownerDocument` and `app.ownerWindow` instead of globals; without `app`, derive them from the mounted node's `ownerDocument` and its `defaultView`.
 - When overriding properties of an existing type, prefer `Merge<Base, Overrides>` from `@excalidraw/common/utility-types` over `Omit<Base, keyof Overrides> & Overrides`.
 
+# VS Code embed (OpenLabs sandbox)
+
+- The OpenLabs token (`OPENLABS_TOKEN`) is read only in `api/sandbox.mjs` via `process.env`. Never read it in client code, never add it to `VITE_`-prefixed vars or tracked `.env*` files; the browser talks only to `/api/sandbox`.
+- VS Code elements persist a stable marker URL (`VSCODE_MARKER_URL`) in `link` — never the expiring preview URL. `renderEmbeddable` renders `VSCodeEmbed`, which fetches a fresh preview link when the user opens the card.
+- Sandbox operations must be idempotent: `ensure` starts/resumes the machine, installs code-server only when missing, and starts it only when not already serving. Only an explicit `stop` (or the platform's 30-minute idle stop) stops the machine.
+- Props passed to `<Excalidraw>` are forwarded **explicitly** in `packages/excalidraw/index.tsx`: add new props to both the destructuring and the `<App ... />` element, or they silently never reach the app.
+- Local dev: `node scripts/dev-api.mjs` (reads `OPENLABS_TOKEN` from the shell) plus `pnpm start`; Vite proxies `/api` to `:3010`.
+- Keep the scene save format unchanged: VS Code elements stay standard `embeddable` elements with the marker `link`; no schema changes.
+
 # Crowdin (translations)
 
 Crowdin is the source of truth for `packages/excalidraw/locales/*.json` (except `en.json`). The GitHub integration reads `en.json` from `master` (Crowdin branch `master`, hence `-b master` on every CLI command) and pushes translations to `l10n_master`; edits committed straight to locale files are overwritten on its next sync.

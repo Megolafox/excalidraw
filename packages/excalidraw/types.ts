@@ -1116,6 +1116,11 @@ export interface ExcalidrawProps {
     element: NonDeleted<ExcalidrawEmbeddableElement>,
     appState: AppState,
   ) => JSX.Element | null;
+  /**
+   * Called when the "VS Code" item in the extra tools dropdown is clicked.
+   * The item is only rendered when this prop is provided.
+   */
+  onVSCodeClick?: () => void;
   aiEnabled?: boolean;
   showDeprecatedFonts?: boolean;
   /**

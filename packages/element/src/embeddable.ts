@@ -154,6 +154,9 @@ const ALLOWED_DOMAINS = new Set([
   "reddit.com",
   "forms.microsoft.com",
   "instagram.com",
+  // OpenLabs VS Code embed: marker URL host + temporary sandbox preview host
+  "openlabs.live",
+  "*.daytonaproxy01.net",
 ]);
 
 const ALLOW_SAME_ORIGIN = new Set([
