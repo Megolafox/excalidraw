@@ -11,6 +11,7 @@
 - Props passed to `<Excalidraw>` are forwarded **explicitly** in `packages/excalidraw/index.tsx`: add new props to both the destructuring and the `<App ... />` element, or they silently never reach the app.
 - Local dev: `node scripts/dev-api.mjs` (reads `OPENLABS_TOKEN` from the shell) plus `pnpm start`; Vite proxies `/api` to `:3010`.
 - Keep the scene save format unchanged: VS Code elements stay standard `embeddable` elements with the marker `link`; no schema changes.
+- Admin UI: `/admin.html` is a static page copied from `excalidraw-app/public`. Admin actions (`stop`/`restart`/`test`) require `adminKey` = first 16 hex chars of `sha256(OPENLABS_TOKEN)`, derived server-side in `api/sandbox.mjs` — never store the key in Vercel env vars or Git.
 
 # Crowdin (translations)
 

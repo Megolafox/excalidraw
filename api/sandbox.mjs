@@ -1,14 +1,24 @@
 /**
  * Vercel serverless function (Node runtime).
  *
- *   POST /api/sandbox   body: { action: "status" | "ensure" | "preview" | "stop" }
+ *   POST /api/sandbox   body: { action, adminKey? }
  *
  * The OpenLabs token is read from process.env.OPENLABS_TOKEN (server-side
  * only). It is never sent to the browser, returned in responses, or logged.
  *
- * "ensure" is idempotent: it starts/resumes the sandbox, installs code-server
- * only if missing, and starts it only if it is not already serving.
+ * Public actions (used by the whiteboard):
+ *   - status   sandbox state + today's usage
+ *   - ensure   idempotent: start/resume machine, install/start code-server,
+ *              wait until /healthz is alive
+ *   - preview  fresh preview URL for port 8080
+ *
+ * Admin actions (require adminKey = sha256(OPENLABS_TOKEN).slice(0, 16)):
+ *   - stop     stop the machine (files kept)
+ *   - restart  restart code-server (pkill + start + wait /healthz)
+ *   - test     health snapshot: machine state, code-server health, python
  */
+
+import crypto from "node:crypto";
 
 const OPENLABS_API =
   process.env.OPENLABS_API_URL ||
@@ -30,6 +40,35 @@ class SandboxError extends Error {
     this.code = code;
   }
 }
+
+/**
+ * Management key derived from OPENLABS_TOKEN. A leaked derived key can only
+ * control the sandbox machine — it cannot be reversed into the token.
+ */
+const deriveAdminKey = () => {
+  const token = process.env.OPENLABS_TOKEN;
+  if (!token) {
+    return null;
+  }
+  return crypto.createHash("sha256").update(token).digest("hex").slice(0, 16);
+};
+
+const assertAdmin = (body) => {
+  const expected = deriveAdminKey();
+  if (!expected) {
+    throw new SandboxError(
+      "服务器未配置 OPENLABS_TOKEN",
+      500,
+      "server_misconfigured",
+    );
+  }
+  const provided = typeof body?.adminKey === "string" ? body.adminKey : "";
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    throw new SandboxError("管理密钥不正确", 401, "unauthorized");
+  }
+};
 
 /**
  * Calls the OpenLabs proxy API. The Authorization header is only ever
@@ -56,7 +95,7 @@ async function call(method, path, body, timeoutMs = 30_000) {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
-  } catch (err) {
+  } catch {
     throw new SandboxError(
       "连接 OpenLabs 服务失败，请稍后重试",
       502,
@@ -100,6 +139,53 @@ async function exec(command, { timeout, background } = {}) {
     (timeout ?? 60) * 1000 + 15_000,
   );
 }
+
+const isCodeServerUp = async () => {
+  const up = await exec(
+    `curl -sf -o /dev/null http://127.0.0.1:${PORT} && echo UP || echo DOWN`,
+  );
+  return /\bUP\b/.test(up.result ?? "");
+};
+
+/** /healthz reports {"status":"alive"} once the workbench is ready. */
+const isCodeServerHealthy = async () => {
+  const hz = await exec(
+    `curl -sf http://127.0.0.1:${PORT}/healthz || echo NO_HEALTHZ`,
+  );
+  return /\balive\b/.test(hz.result ?? "");
+};
+
+const startCodeServer = async () => {
+  await exec(`${CS_BIN} --bind-addr 0.0.0.0:${PORT} --auth none ~`, {
+    background: true,
+  });
+
+  const deadline = Date.now() + 25_000;
+  while (Date.now() < deadline) {
+    await sleep(1_000);
+    if (await isCodeServerUp()) {
+      break;
+    }
+  }
+  if (!(await isCodeServerUp())) {
+    throw new SandboxError(
+      "code-server 启动超时，请重试",
+      504,
+      "code_server_timeout",
+    );
+  }
+
+  // Wait for the workbench (not just the port) to be ready.
+  const healthDeadline = Date.now() + 15_000;
+  while (Date.now() < healthDeadline) {
+    if (await isCodeServerHealthy()) {
+      return;
+    }
+    await sleep(1_000);
+  }
+  // Older code-server versions may not expose /healthz; port UP is then
+  // the best available signal.
+};
 
 async function ensure() {
   const startedAt = Date.now();
@@ -164,38 +250,20 @@ async function ensure() {
     }
   }
 
-  // 2) code-server running?
-  const up = await exec(
-    `curl -sf -o /dev/null http://127.0.0.1:${PORT} && echo UP || echo DOWN`,
-  );
-  if (!/\bUP\b/.test(up.result ?? "")) {
-    await exec(
-      `${CS_BIN} --bind-addr 0.0.0.0:${PORT} --auth none ~`,
-      { background: true },
-    );
-
-    const deadline = Math.min(Date.now() + 20_000, Date.now() + budgetLeft());
-    let serving = false;
-    while (Date.now() < deadline) {
-      await sleep(1_000);
-      const check = await exec(
-        `curl -sf -o /dev/null http://127.0.0.1:${PORT} && echo UP || echo DOWN`,
-      );
-      if (/\bUP\b/.test(check.result ?? "")) {
-        serving = true;
-        break;
-      }
-    }
-    if (!serving) {
-      throw new SandboxError(
-        "code-server 启动超时，请重试",
-        504,
-        "code_server_timeout",
-      );
-    }
+  // 2) code-server running and healthy?
+  if (!(await isCodeServerUp())) {
+    await startCodeServer();
+  } else if (!(await isCodeServerHealthy())) {
+    // Port is up but the workbench is unhealthy — restart it.
+    await restartCodeServer();
   }
 
-  return { state: "started" };
+  return { state: "started", ready: true };
+}
+
+async function restartCodeServer() {
+  await exec(`pkill -f code-server || true; sleep 2; echo KILLED`);
+  await startCodeServer();
 }
 
 export default async function handler(req, res) {
@@ -239,8 +307,36 @@ export default async function handler(req, res) {
         });
       }
       case "stop": {
+        assertAdmin(req.body);
         await call("POST", "/sandbox/stop");
         return reply(200, { ok: true });
+      }
+      case "restart": {
+        assertAdmin(req.body);
+        await restartCodeServer();
+        return reply(200, { ok: true, ready: await isCodeServerHealthy() });
+      }
+      case "test": {
+        assertAdmin(req.body);
+        const status = await call("GET", "/sandbox");
+        const sandbox = status.sandbox ?? null;
+        const result = {
+          state: sandbox?.state ?? "none",
+          usage: status.usage ?? null,
+          codeServer: null,
+          python: null,
+        };
+        if (sandbox?.state === "started") {
+          result.codeServer = {
+            listening: await isCodeServerUp(),
+            healthz: await isCodeServerHealthy(),
+          };
+          const py = await exec(
+            'export PATH="$VIRTUAL_ENV/bin:$PATH"; python3 -V 2>&1 || true',
+          );
+          result.python = (py.result ?? "").trim() || null;
+        }
+        return reply(200, result);
       }
       default:
         return reply(400, { error: `Unknown action: ${String(action)}` });
